@@ -1212,9 +1212,20 @@ function fire(fn){
   if(fn==='scenicOffer'&&rtKey(S.leg.to,S.leg.route)==='l2'){const d=GP.l2s.min-GP.l2.min;S.playing=false;S.offer={kind:'scenic',t:'풍경 좋은 길이 있어요',s:'산록도로로 가면 오름 능선 사이로 달려요. 조금 돌아가는 길이라 '+d+'분 더 걸려요.',yes:'바꾸기'};speak('풍경 좋은 길이 있어요. '+d+'분 더 걸리는데 바꾸는 거 어때요?',true)}
   if(fn==='rain'&&stayIdx()===0&&rtKey(S.leg.to,S.leg.route)==='h0'){S.rain=true;S.playing=false;S.offer={kind:'rain',t:'갑자기 비가 와요',s:'앞 내리막은 빗길 사고가 잦아요. 3분 더 걸리는 길로 피할 수 있어요.',yes:'피해서 가기'};speak('갑자기 비가 와요. 앞 내리막은 빗길 사고가 잦아요. 피해서 가는 거 어때요?',true)}
 }
+/* ── 차량 연결부 ──────────────────────────────────────────────
+   화면은 차량 값을 VEH를 통해서만 읽는다.
+   · 지금(에뮬레이터 시연): VEH.live가 비어 있어 화면 안 시뮬레이션 값을 그대로 쓴다.
+   · 실차: 안드로이드(VehicleBridge.kt)가 Vehicle SDK 값을 받아 window.LoopVehicle.update({gear,speed,fuel})로 넣으면
+     그 값이 시뮬레이션 대신 쓰인다. 목적지는 VEH.navigate()가 window.AndroidVehicle.navigate()로 넘기고,
+     안드로이드 쪽에서 NaviHelper SDK로 Pleos 내비에 전달한다. */
+const VEH={live:null,
+ gear(){const l=VEH.live;return l&&l.gear?l.gear:(onRoad()||S.offer||S.screen==='prebrief'?'D':'P')},
+ speed(){const l=VEH.live;return l&&l.speed!=null?l.speed:curSpeed()},
+ navigate(to){try{if(window.AndroidVehicle&&AndroidVehicle.navigate)AndroidVehicle.navigate(JSON.stringify({name:to.name,pid:to.pid,ll:PLL[to.pid]||null}))}catch(e){}}};
+window.LoopVehicle={update(v){if(!v)return;VEH.live=Object.assign(VEH.live||{},v);if(v.fuel!=null)S.fuel=v.fuel;try{render()}catch(e){}}};
 /* driving */
 function startLeg(route){
-  const to=S.plan[S.idx];const r=ROUTES[route];const total=legMin(to,route);const dist=GP[geoKey(to,route)].km;
+  const to=S.plan[S.idx];VEH.navigate(to);const r=ROUTES[route];const total=legMin(to,route);const dist=GP[geoKey(to,route)].km;
   S.leg={to,route,total,remain:total,dist,remainKm:dist,toReturn:false,fired:{},branch:null};S.blink={d:'L',until:Date.now()+4000};S.leg.guide=to.guide?to.guide():null;
   S.atStop=false;S.briefShown=false;S.screen='drive';S.playing=true;
   speak(to.name+'까지 '+dur(total)+', '+r.name+'로 안내할게요. '+(S.leg.guide?S.leg.guide.map(g=>g[1]).join('. '):''));
@@ -1289,8 +1300,8 @@ const onRoad=()=>!!S.leg&&['drive','sleep','brief'].includes(S.screen);
 const STR=(c,z)=>`<svg width="${z}" height="${z}" viewBox="0 0 24 24" aria-hidden="true"><path fill="${c}" d="M12 2.5l6.5 7.5h-4.75V21.5h-3.5V10H5.5z"/></svg>`;
 const viaFuel=()=>!!S.leg&&S.leg.toReturn&&S.refuelAt!=null&&S.fuel<S.pickupFuel;const fuelStopName=()=>isEV()?'제주시 노형 급속충전소':'노형동 OO주유소';
 function tbt(){if(S.screen==='refuel')return {d:'도착',t:isEV()?'충전소':'주유소'};const k=viaFuel()?Math.max(0,S.leg.remainKm-S.refuelAt):S.leg.remainKm;const d=k<1?Math.max(50,Math.round(k*1000/50)*50)+'m':k.toFixed(1)+'km';const rn=roadNow().name;return {d,dir:k<1.4?'R':'S',t:k<1.4?'목적지 · 오른쪽':rn?rn+' 따라가기':(ROUTES[S.leg.route].name+' 따라가기')}}
-function vDV(){const gear=onRoad()||S.offer||S.screen==='prebrief'?'D':'P';const showT=S.leg&&['drive','sleep','brief','prebrief'].includes(S.screen);
- const mv=onRoad(),sp=curSpeed(),L=S.leg,ratio=L?L.remain/L.total:1,h=Math.floor(S.clock/60)%24,lamps=S.rain||h>=18||h<6;
+function vDV(){const gear=VEH.gear();const showT=S.leg&&['drive','sleep','brief','prebrief'].includes(S.screen);
+ const mv=onRoad(),sp=VEH.speed(),L=S.leg,ratio=L?L.remain/L.total:1,h=Math.floor(S.clock/60)%24,lamps=S.rain||h>=18||h<6;
  const tt=[[2,5]];if(gear==='P')tt.push([0,7]);if(gear==='D'&&sp===0)tt.push([1,4]);if(lamps)tt.push([2,4],[2,6]);
  const lay=(f,cls)=>`<img class="dvl ${cls||''}" src="dv/${f}.svg" alt="">`;
  const bl=S.blink&&Date.now()<S.blink.until&&L&&['drive','sleep','brief'].includes(S.screen)?S.blink.d:null;
@@ -1764,7 +1775,7 @@ function roadStart(){if(rdStarted)return;rdStarted=true;const cv=document.getEle
  // a road change starts at the horizon and rolls toward the car as it drives into it (no cross-fade)
  let bU=0;
  function frame(now){try{dvStep(now)}catch(e){console.warn('dv frame',e)}requestAnimationFrame(frame)}
- function dvStep(now){const dt=Math.min(.05,(now-last)/1000);last=now;let kmh=0,mult=0;try{kmh=driving()?curSpeed():0;mult=driving()?S.mult:0}catch(e){}
+ function dvStep(now){const dt=Math.min(.05,(now-last)/1000);last=now;let kmh=0,mult=0;try{kmh=driving()?VEH.speed():0;mult=driving()?S.mult:0}catch(e){}
   const sdt=dt*mult*60; // same clock as the map: each tick moves S.mult minutes per real second
   let rt='city';try{rt=onRoad()||S.offer?roadNow().type:'city'}catch(e){}
   if(rt!==rdCur&&bU<=1/1400){rdPrev=rdCur;rdCur=rt;bU=0.0078;
